@@ -35,6 +35,8 @@ const SOURCE_LABEL = {
   mynimeku: 'MyNimeku',
   komikindo: 'Komikindo',
   bacakomik: 'Bacakomik',
+  shinigami: 'Shinigami',
+  luvyaa: 'Luvyaa',
   naoflix: 'NaoFlix'
 }
 
@@ -82,7 +84,7 @@ function helpText(prefix) {
     '*Source tersedia:*\n' +
     '📺 Anime: Otakudesu, Nimegami, Animelovers\n' +
     '🎬 Film: LK21\n' +
-    '📖 Komik: Komiku, Komikcast, MyNimeku, Komikindo, Bacakomik\n' +
+    '📖 Komik: Komiku, Komikcast, MyNimeku, Komikindo, Bacakomik, Shinigami, Luvyaa\n' +
     '👤 Akun: NaoFlix\n\n' +
     `*Alias:* ${prefix}ns, ${prefix}nflix, ${prefix}nfl, ${prefix}nf`
   )

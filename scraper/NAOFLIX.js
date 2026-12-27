@@ -863,6 +863,84 @@ async function searchBacakomik(query) {
   return items
 }
 
+/** Shinigami — API manga */
+async function searchShinigami(query) {
+  const json = await fetchJson(
+    `https://api.shinigami.io/v1/manga/list?q=${encodeURIComponent(query)}&limit=12&offset=0&sort=latest&sort_order=desc`,
+    {
+      headers: {
+        Origin: 'https://s1.shinigami.mx',
+        Referer: 'https://s1.shinigami.mx/'
+      }
+    }
+  )
+  const list = Array.isArray(json?.data) ? json.data : []
+  return list
+    .filter((item) => item?.title && item?.manga_id)
+    .map((item) => {
+      const typeName = item.taxonomy?.Format?.[0]?.name || 'Manhwa'
+      const chapterNum = item.latest_chapter_number
+      return {
+        type: 'comic',
+        source: 'shinigami',
+        title: cleanTitle(item.title),
+        link: `shinigami://detail/${item.manga_id}`,
+        thumbnail: item.cover_portrait_url || item.cover_image_url || '',
+        meta: {
+          kind: typeName,
+          chapter: chapterNum ? `Chapter ${chapterNum}` : ''
+        }
+      }
+    })
+}
+
+/** Luvyaa — HTML search (.bsx) */
+async function searchLuvyaa(query) {
+  const base = 'https://v6.luvyaa.co'
+  const html = await fetchText(`${base}/page/1/?s=${encodeURIComponent(query)}`, {
+    headers: { Referer: `${base}/` }
+  })
+  const $ = cheerio.load(html)
+  const items = []
+
+  $('.bsx').each((_i, el) => {
+    const $el = $(el)
+    const a = $el.find('a').first()
+    const href = a.attr('href') || ''
+    const title = cleanTitle(a.attr('title') || $el.find('.tt').text().trim())
+    const slug = href.replace(/\/$/, '').split('/').pop() || ''
+    if (!title || !slug) return
+
+    let image =
+      $el.find('img').attr('data-lazy-src') ||
+      $el.find('img').attr('data-src') ||
+      $el.find('img').attr('src') ||
+      ''
+    if (String(image).includes('?resize')) image = String(image).split('?')[0]
+
+    const typeRaw = $el.find('.type').attr('class') || ''
+    const kind = typeRaw.includes('Manhwa')
+      ? 'Manhwa'
+      : typeRaw.includes('Manhua')
+        ? 'Manhua'
+        : 'Manga'
+
+    items.push({
+      type: 'comic',
+      source: 'luvyaa',
+      title,
+      link: `luvyaa://detail/${slug}`,
+      thumbnail: image,
+      meta: {
+        kind,
+        chapter: $el.find('.epxs').text().trim()
+      }
+    })
+  })
+
+  return items
+}
+
 /* ------------------------------------------------------------------ */
 /* AKUN (Supabase profiles)                                            */
 /* ------------------------------------------------------------------ */
@@ -920,7 +998,9 @@ export const SOURCES = {
     komikcast: searchKomikcast,
     mynimeku: searchMynimeku,
     komikindo: searchKomikindo,
-    bacakomik: searchBacakomik
+    bacakomik: searchBacakomik,
+    shinigami: searchShinigami,
+    luvyaa: searchLuvyaa
   },
   user: {
     naoflix: searchAccounts
@@ -937,7 +1017,6 @@ export const CATEGORY_ALIASES = {
   comic: 'comic',
   comics: 'comic',
   manga: 'comic',
-  komikcast: 'comic',
   akun: 'user',
   user: 'user',
   users: 'user',
@@ -955,7 +1034,9 @@ export const SOURCE_ALIASES = {
   komikcast: { type: 'comic', source: 'komikcast' },
   mynimeku: { type: 'comic', source: 'mynimeku' },
   komikindo: { type: 'comic', source: 'komikindo' },
-  bacakomik: { type: 'comic', source: 'bacakomik' }
+  bacakomik: { type: 'comic', source: 'bacakomik' },
+  shinigami: { type: 'comic', source: 'shinigami' },
+  luvyaa: { type: 'comic', source: 'luvyaa' }
 }
 
 export const TYPE_LABELS = {
@@ -1446,7 +1527,8 @@ export function buildOpenUrl(item, { includeThumbnail = false } = {}) {
     params.set('source', item.source || 'lk21')
     params.set('id', id)
     params.set('title', item.title || '')
-    if (includeThumbnail && item.thumbnail) params.set('poster', item.thumbnail)
+    // Poster film wajib: FilmDetail memakainya untuk cover sebelum detail ke-fetch
+    if (item.thumbnail) params.set('poster', item.thumbnail)
     params.set('isTV', item.meta?.isTV ? '1' : '0')
     if (item.meta?.year) params.set('year', item.meta.year)
     if (item.meta?.rating) params.set('rating', item.meta.rating)
