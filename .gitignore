@@ -26,3 +26,8 @@ jhspot.js
 *.log
 *.backup
 storage/
+
+# Jangan pernah commit kredensial
+.env
+.env.*
+!.env.example
