@@ -426,17 +426,116 @@ async function searchAnimelovers(query) {
 /* FILM SOURCES                                                        */
 /* ------------------------------------------------------------------ */
 
-/** LK21 lewat API pencarian gudangvape */
-async function searchLk21(query) {
+const LK21_LOW_PRIORITY_RE =
+  /\b(live on stage|behind the scenes|making of|the phenomenon|recap)\b/i
+
+function parseLk21TitleParts(rawTitle) {
+  const withoutTrailingMeta = String(rawTitle || '')
+    .replace(/\s*-\s*Series\s*$/i, '')
+    .replace(/\s*\(\d{4}\)\s*$/g, '')
+    .trim()
+
+  const parenAliases = []
+  const matches = withoutTrailingMeta.match(/\(([^)]+)\)/g) || []
+  for (const m of matches) {
+    const inner = m.slice(1, -1).trim()
+    if (!inner || /^\d{4}$/.test(inner)) continue
+    parenAliases.push(inner)
+  }
+
+  const mainTitle = withoutTrailingMeta
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return { mainTitle, parenAliases }
+}
+
+function scoreLk21Title(rawTitle, referenceQueries) {
+  const { mainTitle, parenAliases } = parseLk21TitleParts(rawTitle)
+  const mainKey = normalizeCompareKey(mainTitle)
+  const mainCompact = mainKey.replace(/\s+/g, '')
+  const mainWords = mainKey ? mainKey.split(' ') : []
+  const fullKey = normalizeCompareKey([mainTitle, ...parenAliases].join(' '))
+  const fullWordsSet = new Set(fullKey ? fullKey.split(' ') : [])
+
+  let best = 0
+  for (const ref of referenceQueries) {
+    const refKey = normalizeCompareKey(ref)
+    if (!refKey) continue
+    const refCompact = refKey.replace(/\s+/g, '')
+    const refWords = refKey.split(' ').filter(Boolean)
+
+    if (mainKey === refKey || (refCompact.length >= 4 && mainCompact === refCompact)) {
+      best = Math.max(best, 120)
+      continue
+    }
+
+    let matchedParen = false
+    for (const alias of parenAliases) {
+      const aKey = normalizeCompareKey(alias)
+      if (!aKey) continue
+      if (aKey === refKey) {
+        best = Math.max(best, 105)
+        matchedParen = true
+      } else if (aKey.startsWith(`${refKey} `)) {
+        best = Math.max(best, 65)
+        matchedParen = true
+      }
+    }
+    if (matchedParen && best >= 105) continue
+
+    if (mainKey.startsWith(`${refKey} `)) {
+      const extraPenalty = Math.min(18, Math.max(0, mainWords.length - refWords.length) * 3)
+      best = Math.max(best, 82 - extraPenalty)
+      continue
+    }
+
+    if (mainKey.includes(refKey)) {
+      const extraPenalty = Math.min(18, Math.max(0, mainWords.length - refWords.length) * 3)
+      best = Math.max(best, 52 - extraPenalty)
+      continue
+    }
+
+    if (refWords.length > 0 && fullWordsSet.size > 0) {
+      let hits = 0
+      for (const w of refWords) {
+        if (fullWordsSet.has(w)) hits += 1
+      }
+      const cov = hits / refWords.length
+      if (cov > 0) best = Math.max(best, Math.round(cov * 40))
+    }
+  }
+
+  const userAskedLowPri = referenceQueries.some((r) => LK21_LOW_PRIORITY_RE.test(r))
+  if (!userAskedLowPri && LK21_LOW_PRIORITY_RE.test(rawTitle)) {
+    best -= 22
+  }
+
+  return best
+}
+
+function rankLk21Items(items, referenceQueries) {
+  if (!items.length) return { ranked: [], topScore: 0 }
+  const scored = items.map((item, idx) => ({
+    item,
+    score: scoreLk21Title(item.title, referenceQueries),
+    idx
+  }))
+  scored.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx))
+  return { ranked: scored.map((s) => s.item), topScore: scored[0]?.score ?? 0 }
+}
+
+async function fetchLk21Page(query, page) {
   const base = NAOFLIX_CONFIG.domains.lk21
   const posterBase = NAOFLIX_CONFIG.domains.lk21PosterBase
   const json = await fetchJson(
-    `${base}/search.php?s=${encodeURIComponent(query)}&page=1`,
+    `${base}/search.php?s=${encodeURIComponent(query)}&page=${page}`,
     { headers: { Referer: NAOFLIX_CONFIG.domains.lk21Referer } }
   )
 
   const list = Array.isArray(json?.data) ? json.data : Array.isArray(json?.items) ? json.items : []
-  return list
+  const totalPages = Number(json?.totalPages || json?.total_pages || 1) || 1
+  const items = list
     .filter((item) => item?.title && (item.slug || item.id))
     .map((item) => {
       const poster = String(item.poster || '')
@@ -445,8 +544,12 @@ async function searchLk21(query) {
         type: 'film',
         source: 'lk21',
         title: String(item.title).trim(),
-        link: `https://naoflix.app/open?type=film&source=lk21&id=${encodeURIComponent(item.slug || item.id)}`,
-        thumbnail: /^https?:\/\//i.test(poster) ? poster : poster ? `${posterBase}${poster.replace(/^\/+/, '')}` : '',
+        link: `${NAOFLIX_CONFIG.appDomain}/open?type=film&source=lk21&id=${encodeURIComponent(item.slug || item.id)}`,
+        thumbnail: /^https?:\/\//i.test(poster)
+          ? poster
+          : poster
+            ? `${posterBase}${poster.replace(/^\/+/, '')}`
+            : '',
         meta: {
           id: String(item.slug || item.id),
           isTV,
@@ -456,6 +559,35 @@ async function searchLk21(query) {
         }
       }
     })
+  return { items, totalPages }
+}
+
+/** LK21 lewat API pencarian gudangvape (deep search ala APK) */
+async function searchLk21(query) {
+  const cleaned = normalizeSearchText(query)
+  if (!cleaned) return []
+
+  const referenceQueries = [cleaned]
+  let combined = []
+  let page = 1
+  let totalPages = 1
+  let topScore = 0
+  const MAX_SEARCH_PAGES = 6
+
+  while (page <= MAX_SEARCH_PAGES) {
+    const { items, totalPages: pages } = await fetchLk21Page(cleaned, page)
+    totalPages = pages
+    if (!items.length) break
+    combined = combined.concat(items)
+    const { topScore: score } = rankLk21Items(combined, referenceQueries)
+    topScore = score
+    // sudah ketemu judul yang cocok persis → berhenti scan halaman
+    if (topScore >= 120) break
+    if (page >= totalPages) break
+    page += 1
+  }
+
+  return rankLk21Items(combined, referenceQueries).ranked
 }
 
 /* ------------------------------------------------------------------ */
@@ -833,6 +965,357 @@ export const TYPE_LABELS = {
   user: 'Akun'
 }
 
+/* ------------------------------------------------------------------ */
+/* Relevansi judul + alias bilingual (ditiru dari app NaoFlix)         */
+/* ------------------------------------------------------------------ */
+
+function normalizeSearchText(text) {
+  return String(text || '')
+    .replace(/[\u2018\u2019\u02BC`]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/[[\]【】]/g, ' ')
+    .replace(/[●★☆◎]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function normalizeCompareKey(text) {
+  return normalizeSearchText(text)
+    .toLowerCase()
+    .replace(/'/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function computeTokenCoverage(queryText, candidateText) {
+  const qWords = normalizeCompareKey(queryText).split(' ').filter(Boolean)
+  const cWords = normalizeCompareKey(candidateText).split(' ').filter(Boolean)
+  if (!qWords.length || !cWords.length) return 0
+  const cSet = new Set(cWords)
+  let matched = 0
+  for (const w of qWords) {
+    if (cSet.has(w)) matched += 1
+  }
+  return matched / qWords.length
+}
+
+function extractConciseTitle(title) {
+  const cleaned = normalizeSearchText(title).replace(/\.+$/, '').trim()
+  if (!cleaned) return undefined
+  const beforeSub = cleaned.split(/:\s+|\s+[-–—]\s+|\s+[;(]/)[0]?.trim() || ''
+  if (beforeSub.length >= 4 && beforeSub.toLowerCase() !== cleaned.toLowerCase()) {
+    return beforeSub
+  }
+  const withoutSeason = cleaned
+    .replace(
+      /\s+(?:season\s*\d+|part\s*\d+|\d+(?:st|nd|rd|th)\s+season|final\s+season|bd|sub\s+indo)$/i,
+      ''
+    )
+    .trim()
+  if (withoutSeason.length >= 4 && withoutSeason.toLowerCase() !== cleaned.toLowerCase()) {
+    return withoutSeason
+  }
+  const words = cleaned.split(/\s+/)
+  if (words.length > 4) return words.slice(0, 3).join(' ')
+  return undefined
+}
+
+const STRONG_MATCH_SCORE = 2.4
+
+function scoreResultRelevance(resultTitle, referenceTitles) {
+  const titleKey = normalizeCompareKey(resultTitle)
+  if (!titleKey) return 0
+  const titleWords = titleKey.split(' ').filter(Boolean)
+
+  let bestScore = 0
+  for (const ref of referenceTitles) {
+    const refKey = normalizeCompareKey(ref)
+    if (!refKey) continue
+    const refWords = refKey.split(' ').filter(Boolean)
+
+    if (titleKey === refKey) return 3.5
+    if (titleKey.startsWith(`${refKey} `)) {
+      bestScore = Math.max(bestScore, 3.0)
+      continue
+    }
+    const paddedTitle = ` ${titleKey} `
+    const paddedRef = ` ${refKey} `
+    if (paddedTitle.includes(paddedRef) || paddedRef.includes(paddedTitle)) {
+      const ratio = titleWords.length > 0 ? refWords.length / titleWords.length : 0
+      bestScore = Math.max(
+        bestScore,
+        ratio >= 0.65 || paddedRef.includes(paddedTitle) ? 2.6 : 1.8
+      )
+      continue
+    }
+
+    const cov = computeTokenCoverage(refKey, titleKey)
+    const revCov = titleWords.length > 0 ? (cov * refWords.length) / titleWords.length : 0
+    if (cov >= 0.85 && revCov >= 0.45) {
+      bestScore = Math.max(bestScore, 2.4 + cov * 0.2)
+    } else if (cov >= 0.55) {
+      bestScore = Math.max(bestScore, 1 + cov * 0.5)
+    }
+  }
+  return bestScore
+}
+
+function countStrongMatches(items, referenceTitles) {
+  let count = 0
+  for (const item of items) {
+    if (scoreResultRelevance(item.title, referenceTitles) >= STRONG_MATCH_SCORE) count += 1
+  }
+  return count
+}
+
+function mergeAndRankResults(lists, referenceTitles, getItemKey = (item) => item.title) {
+  const seen = new Set()
+  const combined = []
+  let seq = 0
+  for (const list of lists) {
+    for (const item of list) {
+      const key = (getItemKey(item) || item.title || '').trim().toLowerCase()
+      if (!key || seen.has(key)) continue
+      seen.add(key)
+      const rel = scoreResultRelevance(item.title, referenceTitles)
+      const tier = rel >= STRONG_MATCH_SCORE ? 3 : rel >= 1.5 ? 2 : rel >= 1 ? 1 : 0
+      combined.push({ item, tier, idx: seq++ })
+    }
+  }
+  combined.sort((a, b) => (b.tier !== a.tier ? b.tier - a.tier : a.idx - b.idx))
+  return combined.map((entry) => entry.item)
+}
+
+/* ---- Alias bilingual via AniList (English <-> Romaji/Japanese) ---- */
+
+const ANILIST_ENDPOINT = 'https://graphql.anilist.co'
+const ALIAS_CACHE_TTL_MS = 30 * 60 * 1000
+const aliasCache = new Map()
+
+const ALIAS_QUERY = `
+query ($search: String, $type: MediaType) {
+  Page(perPage: 8) {
+    media(search: $search, type: $type, sort: POPULARITY_DESC) {
+      format
+      popularity
+      countryOfOrigin
+      title {
+        romaji
+        english
+        native
+      }
+      synonyms
+    }
+  }
+}`
+
+function isLatinSearchCandidate(text) {
+  const cleaned = normalizeSearchText(text)
+  if (cleaned.length < 2) return false
+  if (
+    /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0400-\u04ff\u0600-\u06ff\u0e00-\u0e7f]/.test(
+      cleaned
+    )
+  ) {
+    return false
+  }
+  if (/\?\?+/.test(cleaned)) return false
+  return /[a-zA-Z0-9]/.test(cleaned)
+}
+
+function cleanCandidateTitle(raw) {
+  if (!raw) return undefined
+  const cleaned = normalizeSearchText(raw).replace(/\.+$/, '').trim()
+  return isLatinSearchCandidate(cleaned) ? cleaned : undefined
+}
+
+function formatWeight(format) {
+  const f = String(format || '').toUpperCase()
+  if (f === 'TV') return 10
+  if (f === 'TV_SHORT') return 6
+  if (f === 'MOVIE') return 8
+  if (f === 'OVA' || f === 'ONA') return 5
+  if (f === 'SPECIAL') return 2
+  return 0
+}
+
+function scoreMediaForQuery(media, queryKey) {
+  const candidates = [
+    normalizeCompareKey(media?.title?.romaji || ''),
+    normalizeCompareKey(media?.title?.english || '')
+  ].filter(Boolean)
+  let textScore = 0
+  for (const key of candidates) {
+    if (key === queryKey) textScore = Math.max(textScore, 100)
+    else if (key.startsWith(queryKey)) textScore = Math.max(textScore, 82)
+    else if (key.includes(queryKey)) textScore = Math.max(textScore, 62)
+    else textScore = Math.max(textScore, Math.round(computeTokenCoverage(queryKey, key) * 45))
+  }
+  const romaji = media?.title?.romaji || ''
+  const hasJunk = /[●★☆◎]/.test(romaji) || /\?\?/.test(romaji)
+  const popBoost = Math.log10((media?.popularity || 0) + 10) * 18
+  return textScore + popBoost + formatWeight(media?.format) - (hasJunk ? 45 : 0)
+}
+
+function buildAliasResolution(rawQuery, mediaList, mediaType) {
+  const queryKey = normalizeCompareKey(rawQuery)
+  const ranked = [...mediaList].sort(
+    (a, b) =>
+      scoreMediaForQuery(b, queryKey) - scoreMediaForQuery(a, queryKey)
+  )
+  const primary = ranked[0]
+  const noApostropheQuery = rawQuery.includes("'")
+    ? rawQuery.replace(/'/g, '').replace(/\s+/g, ' ').trim()
+    : undefined
+
+  if (!primary) {
+    return {
+      candidates: noApostropheQuery ? [noApostropheQuery] : [],
+      referenceTitles: [rawQuery]
+    }
+  }
+
+  const romaji = cleanCandidateTitle(primary.title?.romaji)
+  const english = cleanCandidateTitle(primary.title?.english)
+  const country = primary.countryOfOrigin || undefined
+  const romajiMatch = romaji ? computeTokenCoverage(rawQuery, romaji) : 0
+  const englishMatch = english ? computeTokenCoverage(rawQuery, english) : 0
+
+  const orderedRaw = []
+  if (mediaType === 'MANGA' && (country === 'KR' || country === 'CN' || country === 'TW')) {
+    // Katalog komik Indonesia umumnya pakai judul English untuk manhwa/manhua
+    orderedRaw.push(
+      noApostropheQuery,
+      english,
+      english ? extractConciseTitle(english) : undefined,
+      romaji,
+      romaji ? extractConciseTitle(romaji) : undefined
+    )
+  } else if (english && englishMatch >= romajiMatch) {
+    orderedRaw.push(
+      romaji,
+      romaji ? extractConciseTitle(romaji) : undefined,
+      noApostropheQuery,
+      english,
+      extractConciseTitle(english)
+    )
+  } else {
+    orderedRaw.push(
+      english,
+      english ? extractConciseTitle(english) : undefined,
+      noApostropheQuery,
+      romaji,
+      romaji ? extractConciseTitle(romaji) : undefined
+    )
+  }
+
+  for (const syn of primary.synonyms || []) {
+    const cleaned = cleanCandidateTitle(syn)
+    if (cleaned && cleaned.length <= 60) orderedRaw.push(cleaned)
+  }
+
+  const secondary = ranked[1]
+  if (secondary) {
+    orderedRaw.push(
+      cleanCandidateTitle(secondary.title?.romaji),
+      cleanCandidateTitle(secondary.title?.english)
+    )
+  }
+
+  const seenRaw = new Set([rawQuery.trim().toLowerCase()])
+  const seenCompare = new Set()
+  const candidates = []
+
+  for (const cand of orderedRaw) {
+    if (!cand) continue
+    const rawKey = cand.trim().toLowerCase()
+    const cmpKey = normalizeCompareKey(cand)
+    if (!rawKey || !cmpKey || seenRaw.has(rawKey)) continue
+    const isStrippedVariant =
+      noApostropheQuery && rawKey === noApostropheQuery.toLowerCase()
+    if (!isStrippedVariant) {
+      if (cmpKey === queryKey || seenCompare.has(cmpKey)) continue
+      seenCompare.add(cmpKey)
+    }
+    seenRaw.add(rawKey)
+    candidates.push(cand)
+    if (candidates.length >= 6) break
+  }
+
+  return {
+    candidates,
+    referenceTitles: [rawQuery, romaji, english].filter(Boolean)
+  }
+}
+
+async function getMediaAliases(query, mediaType = 'ANIME') {
+  const cleaned = normalizeSearchText(query)
+  const key = normalizeCompareKey(cleaned)
+  if (!key) return { candidates: [], referenceTitles: [query] }
+  const cacheKey = `${mediaType}::${key}`
+  const cached = aliasCache.get(cacheKey)
+  if (cached && Date.now() - cached.createdAt < ALIAS_CACHE_TTL_MS) return cached.value
+
+  let value
+  try {
+    const res = await fetch(ANILIST_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        query: ALIAS_QUERY,
+        variables: { search: cleaned, type: mediaType }
+      }),
+      signal: AbortSignal.timeout(4500)
+    })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const json = await res.json()
+    const mediaList = Array.isArray(json?.data?.Page?.media) ? json.data.Page.media : []
+    value = buildAliasResolution(cleaned, mediaList, mediaType)
+  } catch {
+    value = { candidates: [], referenceTitles: [cleaned] }
+  }
+
+  if (aliasCache.size > 200) {
+    const oldest = aliasCache.keys().next().value
+    if (oldest) aliasCache.delete(oldest)
+  }
+  aliasCache.set(cacheKey, { value, createdAt: Date.now() })
+  return value
+}
+
+/**
+ * Jalankan satu source: query utama dulu, lalu fallback alias (maks 2)
+ * hanya kalau hasil kuat belum cukup — sama seperti runBilingualMediaSearch di APK.
+ */
+async function runSourceWithAliases(fn, query, alias) {
+  const refTitles = alias?.referenceTitles?.length ? alias.referenceTitles : [query]
+  const first = await fn(query)
+  const lists = [Array.isArray(first) ? first : []]
+  let strong = countStrongMatches(lists[0], refTitles)
+
+  if (strong < 2) {
+    let attempts = 0
+    for (const cand of alias?.candidates || []) {
+      if (attempts >= 2) break
+      attempts += 1
+      try {
+        const alt = await fn(cand)
+        if (Array.isArray(alt) && alt.length) {
+          lists.push(alt)
+          strong += countStrongMatches(alt, refTitles)
+          if (strong >= 2) break
+        }
+      } catch {
+        // lanjut kandidat berikutnya
+      }
+    }
+  }
+
+  return mergeAndRankResults(lists, refTitles, (item) => item.link || item.title)
+}
+
 function dedupe(items) {
   const seen = new Set()
   const out = []
@@ -854,7 +1337,6 @@ function dedupe(items) {
  * @param {string} opts.query
  * @param {'anime'|'film'|'comic'|'user'|'all'} [opts.category]
  * @param {string} [opts.source]
- * @returns {Promise<{ query: string, category: string, groups: Array<{type:string,source:string,items:Array,error?:string}>, items: Array }>}
  */
 export async function searchNaoflix({ query, category = 'all', source = null }) {
   const q = String(query || '').trim()
@@ -865,27 +1347,64 @@ export async function searchNaoflix({ query, category = 'all', source = null }) 
   if (cached) return cached
 
   const types = category === 'all' ? ['anime', 'film', 'comic', 'user'] : [category]
+
+  // Alias bilingual diambil sekali per jenis media (Anime & Komik)
+  const [animeAlias, comicAlias] = await Promise.all([
+    types.includes('anime') ? getMediaAliases(q, 'ANIME') : Promise.resolve(null),
+    types.includes('comic') ? getMediaAliases(q, 'MANGA') : Promise.resolve(null)
+  ])
+
   const tasks = []
   const meta = []
 
   for (const type of types) {
     const registry = SOURCES[type] || {}
+    const alias = type === 'anime' ? animeAlias : type === 'comic' ? comicAlias : null
+    const refTitles = alias?.referenceTitles?.length ? alias.referenceTitles : [q]
     for (const [sourceName, fn] of Object.entries(registry)) {
       if (source && source !== sourceName) continue
-      tasks.push(() => fn(q))
-      meta.push({ type, source: sourceName })
+      tasks.push(() => runSourceWithAliases(fn, q, alias))
+      meta.push({ type, source: sourceName, refTitles })
     }
   }
 
   const settled = await runPool(tasks, 3)
   const groups = settled.map((result, index) => {
-    const { type, source: sourceName } = meta[index]
+    const { type, source: sourceName, refTitles } = meta[index]
     if (!result.ok) {
-      return { type, source: sourceName, items: [], error: result.error }
+      return { type, source: sourceName, items: [], similar: [], error: result.error }
     }
-    const items = dedupe(Array.isArray(result.value) ? result.value : [])
-      .slice(0, MAX_PER_SOURCE)
-    return { type, source: sourceName, items }
+    const rawItems = dedupe(Array.isArray(result.value) ? result.value : [])
+
+    // Pencarian akun tidak pakai skor judul (Supabase sudah filter username/display_name)
+    if (type === 'user') {
+      return {
+        type,
+        source: sourceName,
+        items: rawItems.slice(0, MAX_PER_SOURCE),
+        similar: []
+      }
+    }
+
+    const scored = rawItems.map((item) => ({
+      item,
+      score: scoreResultRelevance(item.title, refTitles)
+    }))
+    const strict = scored
+      .filter((entry) => entry.score >= 1)
+      .sort((a, b) => b.score - a.score)
+      .map((entry) => entry.item)
+    const similar = scored
+      .filter((entry) => entry.score > 0 && entry.score < 1)
+      .sort((a, b) => b.score - a.score)
+      .map((entry) => entry.item)
+
+    return {
+      type,
+      source: sourceName,
+      items: strict.slice(0, MAX_PER_SOURCE),
+      similar: similar.slice(0, 3)
+    }
   })
 
   const flat = []
@@ -896,7 +1415,8 @@ export async function searchNaoflix({ query, category = 'all', source = null }) 
     }
   }
 
-  const payload = { query: q, category, source: source, groups, items: flat }
+  const approximate = flat.length === 0
+  const payload = { query: q, category, source: source, groups, items: flat, approximate }
   setCache(cacheKey, payload)
   return payload
 }
@@ -909,7 +1429,7 @@ export async function searchNaoflix({ query, category = 'all', source = null }) 
  * Bangun URL https://naoflix.app/open?... dari satu item hasil search.
  * @param {object} item
  */
-export function buildOpenUrl(item) {
+export function buildOpenUrl(item, { includeThumbnail = false } = {}) {
   if (!item || !item.type) return null
   const base = `${NAOFLIX_CONFIG.appDomain}/open`
   const params = new URLSearchParams()
@@ -926,7 +1446,7 @@ export function buildOpenUrl(item) {
     params.set('source', item.source || 'lk21')
     params.set('id', id)
     params.set('title', item.title || '')
-    if (item.thumbnail) params.set('poster', item.thumbnail)
+    if (includeThumbnail && item.thumbnail) params.set('poster', item.thumbnail)
     params.set('isTV', item.meta?.isTV ? '1' : '0')
     if (item.meta?.year) params.set('year', item.meta.year)
     if (item.meta?.rating) params.set('rating', item.meta.rating)
@@ -936,7 +1456,7 @@ export function buildOpenUrl(item) {
     params.set('source', item.source || '')
     params.set('link', item.link)
     params.set('title', item.title || '')
-    if (item.thumbnail) params.set('thumbnail', item.thumbnail)
+    if (includeThumbnail && item.thumbnail) params.set('thumbnail', item.thumbnail)
   }
 
   return `${base}?${params.toString()}`

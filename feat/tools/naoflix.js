@@ -16,7 +16,7 @@ import {
 } from '../../scraper/NAOFLIX.js'
 
 const MAX_MESSAGE_LENGTH = 3900
-const MAX_ITEMS_PER_GROUP = 4
+const MAX_ITEMS_PER_GROUP = 2
 
 const CATEGORY_ICON = {
   anime: '📺',
@@ -99,64 +99,94 @@ function metaLine(item) {
   return parts.filter(Boolean).join(' • ')
 }
 
+const FOOTER =
+  '\n━━━━━━━━━━━━━━\n' +
+  '📲 Klik link untuk buka di aplikasi NaoFlix.\n' +
+  '_Belum punya aplikasi? https://naoflix.app_'
+
+function itemBlock(item, index, withSource) {
+  const url = buildOpenUrl(item)
+  if (!url) return ''
+  const metaParts = [metaLine(item)]
+  if (withSource) metaParts.push(SOURCE_LABEL[item.source] || item.source)
+  const meta = metaParts.filter(Boolean).join(' • ')
+  return `${index}. *${item.title}*` + (meta ? `\n_${meta}_` : '') + `\n${url}`
+}
+
+function formatSuggestion(result) {
+  const pool = []
+  for (const group of result.groups) {
+    for (const item of group.similar || []) {
+      pool.push(item)
+    }
+  }
+  const picks = pool.slice(0, 5)
+
+  if (!picks.length) {
+    const failed = result.groups.filter((g) => g.error)
+    const failedNames = failed.map((g) => SOURCE_LABEL[g.source] || g.source)
+    return (
+      `😕 *Tidak ada hasil untuk:* _${result.query}_\n\n` +
+      'Coba:\n' +
+      '• Periksa ejaan atau pakai kata kunci lebih pendek\n' +
+      '• Pilih kategori: *.naoflix anime|film|komik|akun <judul>*\n' +
+      (failedNames.length ? `• Source gagal dihubungi: ${failedNames.join(', ')}\n` : '') +
+      '• Ketik *.naoflix* untuk bantuan'
+    )
+  }
+
+  const lines = [
+    `😕 *Tidak ada yang persis cocok untuk:* _${result.query}_`,
+    '',
+    '*Mungkin maksud kamu:*'
+  ]
+  picks.forEach((item, i) => {
+    const block = itemBlock(item, i + 1, true)
+    if (block) lines.push(block)
+  })
+  lines.push('', '_Perjelas kata kunci atau pilih kategori/source._')
+  return lines.join('\n')
+}
+
 function formatResults(result) {
-  const footer =
-    '\n━━━━━━━━━━━━━━━\n' +
-    '📲 Klik link untuk membuka di aplikasi NaoFlix.\n' +
-    '_Butuh aplikasi NaoFlix di Android → https://naoflix.app_'
-  const budget = MAX_MESSAGE_LENGTH - footer.length
+  if (!result.items.length) return formatSuggestion(result)
+
+  const budget = MAX_MESSAGE_LENGTH - FOOTER.length
   const lines = []
-  let shown = 0
   let length = 0
 
-  const header =
-    `${CATEGORY_ICON[result.category] || '🔎'} *NAOFLIX — ${result.query}*\n` +
-    '━━━━━━━━━━━━━━━'
+  const header = `🍿 *NAOFLIX* — _${result.query}_\n━━━━━━━━━━━━━━`
   lines.push(header)
   length += header.length
+
+  const seen = new Set()
 
   for (const group of result.groups) {
     const items = (group.items || []).slice(0, MAX_ITEMS_PER_GROUP)
     if (!items.length) continue
 
-    const groupHeader = `\n${CATEGORY_ICON[group.type] || '🔎'} *${(TYPE_LABELS[group.type] || group.type).toUpperCase()} — ${SOURCE_LABEL[group.source] || group.source}*`
+    const groupHeader = `\n${CATEGORY_ICON[group.type] || '🔎'} *${(TYPE_LABELS[group.type] || group.type).toUpperCase()}* — _${SOURCE_LABEL[group.source] || group.source}_`
     if (length + groupHeader.length > budget) break
     lines.push(groupHeader)
     length += groupHeader.length
 
     let index = 0
     for (const item of items) {
+      const key = `${item.source}|${String(item.title).toLowerCase()}`
+      if (seen.has(key)) continue
       index += 1
-      const url = buildOpenUrl(item)
-      if (!url) continue
+      const block = itemBlock(item, index, false)
+      if (!block) continue
 
-      const meta = metaLine(item)
-      const block =
-        `${index}. *${item.title}*` +
-        (meta ? `\n   _${meta}_` : '') +
-        `\n   ${url}`
-
-      if (length + block.length + 1 > budget) break
-      lines.push(block)
-      length += block.length + 1
-      shown += 1
+      const chunk = `\n${block}`
+      if (length + chunk.length > budget) break
+      lines.push(chunk)
+      length += chunk.length
+      seen.add(key)
     }
   }
 
-  const failed = result.groups.filter((g) => g.error)
-  if (shown === 0) {
-    const failedNames = failed.map((g) => SOURCE_LABEL[g.source] || g.source)
-    return (
-      `😕 *Tidak ada hasil untuk:* "${result.query}"\n\n` +
-      'Coba:\n' +
-      '• Periksa ejaan / pakai kata kunci yang lebih pendek\n' +
-      '• Pilih kategori: *.naoflix anime|film|komik|akun <judul>*\n' +
-      (failedNames.length ? `• Source yang gagal dihubungi: ${failedNames.join(', ')}\n` : '') +
-      '• Atau ketik *.naoflix* untuk bantuan'
-    )
-  }
-
-  lines.push(footer)
+  lines.push(FOOTER)
   return lines.join('\n')
 }
 
