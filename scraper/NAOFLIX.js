@@ -697,6 +697,13 @@ async function searchKomikcast(query) {
 
   return list
     .filter((item) => item?.title && (item.slug || item.url))
+    // Buang entri shared-anime (contoh: slug lama tanpa chapter) — hanya kategori manga
+    .filter((item) => {
+      const cat = String(item.category || '').toLowerCase()
+      if (cat && cat !== 'manga') return false
+      const t = String(item.type || '').toLowerCase()
+      return t !== 'tv' && t !== 'anime'
+    })
     .map((item) => {
       const rawType = String(item.type || 'Manga').toLowerCase()
       const kind = rawType.includes('manhwa')
@@ -731,10 +738,12 @@ async function searchMynimeku(query) {
     const $el = $(el)
     const coverLink = $el.find('a.mynimeku-search-feed__cover')
     const href = coverLink.attr('href') || ''
-    const link = absoluteUrl(base, href)
+    let link = absoluteUrl(base, href)
     const title = cleanTitle($el.find('a.mynimeku-search-feed__series-title').text().trim())
     if (!title || !link) return
     if (!/\/(komik|series)\//.test(link)) return
+    // Halaman /series/<slug> tidak memuat daftar chapter; yang valid /komik/<slug>
+    link = link.replace(/\/series\//, '/komik/')
 
     const imgEl = coverLink.find('img')
     const rawType = $el.find('span.mynimeku-search-feed__type').text().trim().toUpperCase()
