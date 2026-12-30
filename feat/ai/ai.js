@@ -7,7 +7,7 @@ import path from 'node:path'
 import config from '../../config.js'
 import { LANGS, parseMarkdown } from '../../lib/highlight.js'
 import { extractTextFromMessage, getQuotedMessage } from '../../lib/media.js'
-import { extractTargetMediaInput, analyzePdf, transcribeAudio } from '../../lib/aiMultimodal.js'
+import { extractTargetMediaInput, analyzePdf, transcribeAudio, fetchImageUrlAsDataUri } from '../../lib/aiMultimodal.js'
 import { runToolAgent } from '../../lib/aiAgent.js'
 import { cleanAndroidMarkup } from '../../scraper/CHATGPT.js'
 import {
@@ -401,7 +401,7 @@ export default {
   aliases: ['hitori', 'ask', 'tanya', 'agent'],
   tags: 'ai',
   cooldown: 4000,
-  description: 'AI Agent ber-tool & Multimodal (Foto, Voice Note, PDF/Dokumen, Pengingat)',
+  description: 'AI Agent ber-tool & Multimodal (Foto, Stiker, Video/GIF, Voice Note, PDF/Dokumen Office, URL gambar, Pengingat)',
 
   async run(ctx) {
     const { cleanText: rawQuery, mode: deliveryMode, wantRichHtml } = extractDeliveryMode(ctx.text || '')
@@ -436,8 +436,11 @@ export default {
           '• `.ai buatkan game html snake` _(auto file `.html` jika panjang)_\n\n' +
           '*Multimodal (Reply / Kirim Media):*\n' +
           '• Reply *Foto* + `.ai jelaskan gambar ini`\n' +
+          '• Reply *Stiker* + `.ai ini karakter apa?`\n' +
+          '• Reply *Video / GIF* + `.ai jelaskan isi videonya`\n' +
           '• Reply *Voice Note / Audio* + `.ai rangkum poin pentingnya`\n' +
-          '• Reply *PDF / Dokumen Teks* + `.ai ringkas & terjemahkan`\n' +
+          '• Reply *PDF / Dokumen (txt, md, csv, json, docx, xlsx, pptx)* + `.ai ringkas & terjemahkan`\n' +
+          '• `.ai apa isi gambar ini https://...jpg` _(URL gambar langsung)_\n' +
           '• Reply *Pesan Teks / AI* + `.ai jelaskan lebih lanjut`\n' +
           '• `.ai reset` _(mulai sesi baru)_'
       )
@@ -477,7 +480,7 @@ export default {
         return
       }
 
-      if (media?.kind === 'image' && !ORCA_CONFIG.visionModel) {
+      if ((media?.kind === 'image' || media?.kind === 'frames') && !ORCA_CONFIG.visionModel) {
         return ctx.reply(
           '👁️ Model vision belum dikonfigurasi pada `config/ai/orca.js`.\n' +
             'Format kirim gambar sudah benar, tinggal aktifkan `ORCA_CONFIG.visionModel`.'
@@ -546,7 +549,20 @@ export default {
       }
 
       const url = directUrl
-      if (url) {
+      // URL gambar langsung (mis. .ai apa isi gambar ini https://...jpg) -> unduh & kirim ke vision
+      if (url && /\.(?:png|jpe?g|webp|gif|bmp)(?:\?|#|$)/i.test(url)) {
+        try {
+          const dataUri = await fetchImageUrlAsDataUri(url)
+          media = { kind: 'image', mime: 'image/*', dataUri, sourceKind: 'url-image' }
+        } catch (err) {
+          toolContext.push(
+            `CATATAN: URL gambar ${url} gagal diunduh (${String(err?.message || err)}). ` +
+              'Jangan mengarang isinya; jelaskan secara jujur ke user.'
+          )
+        }
+      }
+
+      if (url && !media) {
         const pageRes = await readPage(url, jina)
         if (typeof pageRes === 'string' && pageRes) {
           pageRaw = pageRes
@@ -597,10 +613,21 @@ export default {
       let modeLabel = 'Chat Mode'
       let activeDocToCache = undefined
       if (media?.kind === 'image') {
-        modeLabel = 'Vision Mode'
+        modeLabel = media.sourceKind === 'sticker'
+          ? 'Sticker Vision'
+          : media.sourceKind === 'sticker-animated'
+            ? 'Sticker Animasi Vision'
+            : 'Vision Mode'
         userContent = orca.visionMessage(
           media.dataUri,
           effectiveQuery || 'Deskripsiin gambar atau dokumen foto ini dengan detail dan terstruktur dalam bahasa Indonesia.'
+        )
+      } else if (media?.kind === 'frames') {
+        modeLabel = `Video • ${media.frames.length} frame`
+        userContent = orca.visionFramesMessage(
+          media.frames.map((f) => f.dataUri),
+          (effectiveQuery || 'Jelaskan isi video ini (adegan, teks, aktivitas, objek) secara detail dalam bahasa Indonesia.') +
+            `\n\n(Video ${media.seconds ? `${media.seconds} detik, ` : ''}${media.frames.length} frame diambil merata dari awal sampai akhir.)`
         )
       } else if (media?.kind === 'audio') {
         modeLabel = `Voice Note • ${sttInfo}`
@@ -653,12 +680,12 @@ export default {
         })
       }
 
-      const codeMode = Boolean(query && media?.kind !== 'image' && (isCodeRequest(query) || wantRichHtml))
+      const codeMode = Boolean(query && (media?.kind !== 'image' && media?.kind !== 'frames') && (isCodeRequest(query) || wantRichHtml))
       const canUseToolAgent =
         !codeMode &&
         !wantRichHtml &&
         !file &&
-        media?.kind !== 'image'
+        media?.kind !== 'image' && media?.kind !== 'frames'
 
       let result = null
       let toolsUsed = []
@@ -677,7 +704,7 @@ export default {
 
       if (!result) {
         result = await orca.chat(messages, {
-          model: media?.kind === 'image' ? ORCA_CONFIG.visionModel : undefined,
+          model: (media?.kind === 'image' || media?.kind === 'frames') ? ORCA_CONFIG.visionModel : undefined,
           enable_reasoning: !codeMode,
           max_tokens: codeMode ? 8192 : 2000,
           autoContinue: codeMode,
