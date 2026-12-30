@@ -37,6 +37,7 @@ const SOURCE_LABEL = {
   bacakomik: 'Bacakomik',
   shinigami: 'Shinigami',
   luvyaa: 'Luvyaa',
+  cgbum: 'CGBUM',
   naoflix: 'NaoFlix'
 }
 
@@ -84,9 +85,10 @@ function helpText(prefix) {
     '*Source tersedia:*\n' +
     '📺 Anime: Otakudesu, Nimegami, Animelovers\n' +
     '🎬 Film: LK21\n' +
-    '📖 Komik: Komiku, Komikcast, MyNimeku, Komikindo, Bacakomik, Shinigami, Luvyaa\n' +
+    '📖 Komik: Komiku, Komikcast, MyNimeku, Komikindo, Bacakomik, Shinigami, Luvyaa, CGBUM\n' +
     '👤 Akun: NaoFlix\n\n' +
-    `*Alias:* ${prefix}ns, ${prefix}nflix, ${prefix}nfl, ${prefix}nf`
+    `*Alias:* ${prefix}ns, ${prefix}nflix, ${prefix}nfl, ${prefix}nf\n\n` +
+    `*Rilis baru:* ${prefix}animebaru · ${prefix}komikbaru · ${prefix}filmbaru [sumber]`
   )
 }
 

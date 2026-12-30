@@ -61,14 +61,14 @@ export const NAOFLIX_CONFIG = {
     komiku: 'https://komiku.to',
     komikcast: 'https://komikcast.info',
     mynimeku: 'https://www.mynimeku.com',
-    komikindo: 'https://komikindo.sh',
+    komikindo: 'https://komikindo.to',
     bacakomik: 'https://bacakomik.cx'
   }
 }
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36'
-const DEFAULT_TIMEOUT = NAOFLIX_CONFIG.timeoutMs || 9000
+const DEFAULT_TIMEOUT = NAOFLIX_CONFIG.timeoutMs || 12000
 const MAX_PER_SOURCE = NAOFLIX_CONFIG.maxResultsPerSource || 5
 const MAX_TOTAL = NAOFLIX_CONFIG.maxTotalResults || 20
 
@@ -775,12 +775,41 @@ async function searchMynimeku(query) {
 /** Komikindo — HTML search (k3-card) */
 async function searchKomikindo(query) {
   const base = NAOFLIX_CONFIG.domains.komikindo
-  const html = await fetchText(`${base}/?s=${encodeURIComponent(query)}`, {
+  const html = await fetchText(`${base}/komik/?s=${encodeURIComponent(query)}`, {
     headers: { Referer: `${base}/` }
   })
   const $ = cheerio.load(html)
   const items = []
 
+  // Markup baru komikindo.to: <a class="bookcard" href="/komik/slug/">
+  $('a.bookcard').each((_i, el) => {
+    const $el = $(el)
+    const link = absoluteUrl(base, $el.attr('href') || '')
+    const title = cleanTitle(
+      $el.find('h3').first().text().trim() || $el.find('img').first().attr('alt') || ''
+    )
+    if (!title || !link) return
+
+    const image = $el.find('img').first().attr('src') || ''
+    const badge = $el.find('.cover-frame span').first().text().trim()
+    const info = $el.children('div').last().text().trim()
+
+    items.push({
+      type: 'comic',
+      source: 'komikindo',
+      title,
+      link,
+      thumbnail: absoluteUrl(base, image),
+      meta: {
+        kind: badge || 'Manga',
+        status: info
+      }
+    })
+  })
+
+  if (items.length) return items
+
+  // Markup lama (.k3-card)
   $('.k3-card').each((_i, el) => {
     const $el = $(el)
     const a = $el.find('a.k3-picture, a[href*="/komik/"]').first()
@@ -821,6 +850,45 @@ async function searchKomikindo(query) {
       meta: {
         kind,
         chapter: $el.find('.k3-chapter, .lsch a, .epxs').first().text().trim()
+      }
+    })
+  })
+
+  return items
+}
+
+/** CGBUM — HTML search (.comic-card) */
+async function searchCgbum(query) {
+  const base = 'https://cgbum.com'
+  const html = await fetchText(`${base}/cari?q=${encodeURIComponent(query)}`, {
+    headers: { Referer: `${base}/` }
+  })
+  if (/Just a moment/i.test(html)) throw new Error('Cloudflare challenge')
+  const $ = cheerio.load(html)
+  const items = []
+
+  $('.comic-card').each((_i, el) => {
+    const $el = $(el)
+    const a = $el.find('.comic-card-title a').first()
+    const coverA = $el.find('.comic-card-cover').first()
+    const href = a.attr('href') || coverA.attr('href') || ''
+    const link = absoluteUrl(base, href)
+    const img = $el.find('.comic-card-cover img').first()
+    const title = cleanTitle(a.text().trim() || img.attr('alt') || '')
+    if (!title || !link) return
+
+    let image = img.attr('src') || img.attr('data-src') || ''
+    if (String(image).startsWith('data:')) image = ''
+
+    items.push({
+      type: 'comic',
+      source: 'cgbum',
+      title,
+      link,
+      thumbnail: absoluteUrl(base, image),
+      meta: {
+        kind: $el.find('.badge-type-text').first().text().trim() || 'Comic',
+        chapter: $el.find('.comic-card-chapter a').first().text().trim().replace(/^Ch\.?\s*/i, '')
       }
     })
   })
@@ -909,6 +977,9 @@ async function searchLuvyaa(query) {
   const html = await fetchText(`${base}/page/1/?s=${encodeURIComponent(query)}`, {
     headers: { Referer: `${base}/` }
   })
+  if (/Just a moment/i.test(html) || (html.length < 20000 && !html.includes('bsx'))) {
+    throw new Error('diblokir Cloudflare')
+  }
   const $ = cheerio.load(html)
   const items = []
 
@@ -1009,7 +1080,8 @@ export const SOURCES = {
     komikindo: searchKomikindo,
     bacakomik: searchBacakomik,
     shinigami: searchShinigami,
-    luvyaa: searchLuvyaa
+    luvyaa: searchLuvyaa,
+    cgbum: searchCgbum
   },
   user: {
     naoflix: searchAccounts
@@ -1045,7 +1117,9 @@ export const SOURCE_ALIASES = {
   komikindo: { type: 'comic', source: 'komikindo' },
   bacakomik: { type: 'comic', source: 'bacakomik' },
   shinigami: { type: 'comic', source: 'shinigami' },
-  luvyaa: { type: 'comic', source: 'luvyaa' }
+  luvyaa: { type: 'comic', source: 'luvyaa' },
+  cgbum: { type: 'comic', source: 'cgbum' },
+  cg: { type: 'comic', source: 'cgbum' }
 }
 
 export const TYPE_LABELS = {

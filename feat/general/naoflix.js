@@ -2,10 +2,10 @@
  * © Hitori-MD — WhatsApp Bot on Zapo-JS
  * naoflix.js — rilis terbaru NaoFlix dari cache Supabase (diisi naoflix-worker).
  *
- *   .animebaru   -> rilis anime terbaru
- *   .komikbaru   -> chapter komik terbaru
- *   .filmbaru    -> film / series terbaru
- *   .naoflixstatus -> status sumber (khusus staff/owner)
+ *   .animebaru [source]   -> rilis anime terbaru (mis. .animebaru nimegami)
+ *   .komikbaru [source]   -> chapter komik terbaru (mis. .komikbaru shinigami)
+ *   .filmbaru             -> film / series terbaru
+ *   .naoflixstatus        -> status sumber (khusus staff/owner)
  *
  * Baca pakai SUPABASE_ANON_KEY (tabel nf_releases boleh dibaca publik lewat RLS).
  */
@@ -59,21 +59,54 @@ const LABEL = {
   film: { title: '🎞️ *FILM/SERIES TERBARU*', unit: '' }
 }
 
+const SOURCES = {
+  anime: ['otakudesu', 'nimegami', 'animelovers'],
+  comic: ['komiku', 'mynimeku', 'bacakomik', 'shinigami', 'komikindo', 'luvyaa', 'komikcast', 'cgbum'],
+  film: ['lk21']
+}
+
+function sourceArg(kind, text) {
+  const arg = String(text || '').trim().toLowerCase().split(/\s+/)[0] || ''
+  if (!arg) return { source: null, invalid: null }
+  if (SOURCES[kind].includes(arg)) return { source: arg, invalid: null }
+  const alias = { al: 'animelovers', animeindo: 'otakudesu', otakudesu: 'otakudesu' }[arg]
+  if (alias && SOURCES[kind].includes(alias)) return { source: alias, invalid: null }
+  return { source: null, invalid: arg }
+}
+
 async function kirimTerbaru(ctx, kind) {
-  const filter = kind === 'film' ? 'kind=in.(film,series)' : `kind=eq.${kind}`
+  const { source, invalid } = sourceArg(kind, ctx.text)
+  if (invalid) {
+    return ctx.reply(
+      `❌ Sumber *${invalid}* tidak dikenal untuk ${kind}.\n` +
+        `Pilih: ${SOURCES[kind].map((s) => `*${s}*`).join(', ')}\n\n` +
+        `Contoh: *.${kind}baru ${SOURCES[kind][0]}*`
+    )
+  }
+
+  const kindFilter = kind === 'film' ? 'kind=in.(film,series)' : `kind=eq.${kind}`
+  const srcFilter = source ? `&source=eq.${source}` : ''
   const rows = await sbSelect(
-    `nf_releases?select=title,episode,kind,source,first_seen_at&${filter}&order=first_seen_at.desc&limit=8`
+    `nf_releases?select=title,episode,kind,source,first_seen_at&${kindFilter}${srcFilter}&order=first_seen_at.desc&limit=10`
   )
   if (!rows?.length) {
-    await ctx.reply('Belum ada data. Worker belum jalan atau cache kosong.')
+    await ctx.reply(
+      source
+        ? `Belum ada rilis baru dari *${source}*. Coba sumber lain atau tanpa nama sumber.`
+        : 'Belum ada data. Worker belum jalan atau cache kosong.'
+    )
     return
   }
+
   const label = LABEL[kind]
   const lines = rows.map((r, i) => {
-    const ep = r.episode ? ` (${kind === 'anime' ? 'Ep' : 'Ch'} ${r.episode})` : ''
+    const ep = r.episode ? ` (${kind === 'anime' || r.kind === 'series' ? 'Ep' : 'Ch'} ${r.episode})` : ''
     return `${i + 1}. *${r.title}*${ep}\n   _${r.source} · ${relTime(r.first_seen_at)}_`
   })
-  await ctx.reply(`${label.title}\n\n${lines.join('\n')}\n\n> _Sumber: cache naoflix-worker_`)
+  const footer = source
+    ? `\n\n> _Sumber: ${source} · data naoflix-worker_`
+    : `\n\n> _Sumber: cache naoflix-worker · filter: .${kind}baru <source>_`
+  await ctx.reply(`${label.title}\n\n${lines.join('\n')}${footer}`)
 }
 
 async function statusSumber(ctx) {
@@ -89,33 +122,57 @@ async function statusSumber(ctx) {
   await ctx.reply(`🩺 *STATUS SUMBER NAOFLIX* (24 jam)\n\n${lines.join('\n')}`)
 }
 
+const CMD_KIND = {
+  animebaru: 'anime',
+  anbar: 'anime',
+  animeupdate: 'anime',
+  komikbaru: 'comic',
+  kombar: 'comic',
+  komikupdate: 'comic',
+  filmbaru: 'film',
+  filmbar: 'film',
+  filmupdate: 'film'
+}
+
 export default {
-  name: 'naoflix',
-  aliases: ['animebaru', 'komikbaru', 'filmbaru', 'naoflixstatus'],
+  name: 'animebaru',
+  aliases: [
+    'anbar',
+    'animeupdate',
+    'komikbaru',
+    'kombar',
+    'komikupdate',
+    'filmbaru',
+    'filmbar',
+    'filmupdate',
+    'naoflixstatus',
+    'nfstatus'
+  ],
   tags: 'general',
-  description: 'Rilis terbaru NaoFlix: .animebaru .komikbaru .filmbaru .naoflixstatus',
+  description: 'Rilis terbaru NaoFlix: .animebaru .komikbaru .filmbaru [sumber] · .naoflixstatus',
 
   async run(ctx) {
     try {
-      switch (ctx.command) {
-        case 'animebaru':
-          return await kirimTerbaru(ctx, 'anime')
-        case 'komikbaru':
-          return await kirimTerbaru(ctx, 'comic')
-        case 'filmbaru':
-          return await kirimTerbaru(ctx, 'film')
-        case 'naoflixstatus':
-          if (!ctx.isAdmin) return await ctx.reply('🚫 Khusus staff/owner bot.')
-          return await statusSumber(ctx)
-        default:
-          return await ctx.reply(
-            '📺 *NaoFlix*\n\n' +
-              '• .animebaru — anime terbaru\n' +
-              '• .komikbaru — chapter komik terbaru\n' +
-              '• .filmbaru — film/series terbaru\n' +
-              '• .on autonaoflix — (di grup) aktifkan broadcast rilis baru'
-          )
+      const cmd = String(ctx.command || '').toLowerCase()
+      const kind = CMD_KIND[cmd]
+      if (kind) return await kirimTerbaru(ctx, kind)
+      if (cmd === 'naoflixstatus' || cmd === 'nfstatus') {
+        if (!ctx.isAdmin) return await ctx.reply('🚫 Khusus staff/owner bot.')
+        return await statusSumber(ctx)
       }
+      return await ctx.reply(
+        '📺 *NaoFlix — Rilis Baru*\n\n' +
+          '• .animebaru [sumber] — anime terbaru\n' +
+          '• .komikbaru [sumber] — chapter komik terbaru\n' +
+          '• .filmbaru — film/series terbaru\n' +
+          '• .naoflixstatus — status sumber (staff)\n\n' +
+          '*Filter sumber:*\n' +
+          `📺 ${SOURCES.anime.join(', ')}\n` +
+          `📚 ${SOURCES.comic.join(', ')}\n` +
+          `🎞️ ${SOURCES.film.join(', ')}\n\n` +
+          'Contoh: .animebaru nimegami · .komikbaru shinigami\n' +
+          'Cari judul: .naoflix <judul> (alias .ns)'
+      )
     } catch (err) {
       await ctx.reply(`⚠️ Gagal ambil data NaoFlix: ${err?.message ?? err}`)
     }
