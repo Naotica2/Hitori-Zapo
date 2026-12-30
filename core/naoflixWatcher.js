@@ -44,6 +44,8 @@ const SB_KEY = ENV.SUPABASE_SERVICE_ROLE_KEY || ''
 
 let watcherTimer = null
 let isChecking = false
+let warnedNoEnv = false
+let lastErrLog = 0
 
 function ownerJids() {
   return (config.staff ?? [])
@@ -82,7 +84,12 @@ async function sbMarkSent(ids) {
 export async function pollNaoflixOutbox(client) {
   if (isChecking || !client) return
   if (!SB_URL || !SB_KEY) {
-    logger.debug('⚠️ [naoflix] SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY belum diisi — watcher dimatikan')
+    if (!warnedNoEnv) {
+      warnedNoEnv = true
+      logger.warn(
+        '[naoflix] SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY kosong di .env bot — watcher outbox WA MATI. Isi lalu restart bot.'
+      )
+    }
     return
   }
   isChecking = true
@@ -98,6 +105,7 @@ export async function pollNaoflixOutbox(client) {
       const targets = row.kind === 'release' ? listEnabledGroups('autonaoflix') : ownerJids()
       if (!targets.length) {
         // tidak ada tujuan (mis. belum ada grup yang .on autonaoflix) → tandai terkirim biar tidak menumpuk
+        logger.info(`[naoflix] outbox #${row.id} (${row.kind}) dilewati — belum ada tujuan`)
         sentIds.push(row.id)
         continue
       }
@@ -110,10 +118,17 @@ export async function pollNaoflixOutbox(client) {
           logger.warn({ err: err?.message, jid, id: row.id }, '⚠️ [naoflix] Gagal kirim pesan outbox')
         }
       }
-      if (ok) sentIds.push(row.id)
+      if (ok) {
+        logger.info(`[naoflix] outbox #${row.id} (${row.kind}) terkirim ke ${targets.length} tujuan`)
+        sentIds.push(row.id)
+      }
     }
   } catch (err) {
-    logger.debug({ err: err?.message }, '⚠️ [naoflix] Gagal polling outbox')
+    const now = Date.now()
+    if (now - lastErrLog > 300_000) {
+      lastErrLog = now
+      logger.warn({ err: err?.message }, '⚠️ [naoflix] gagal polling outbox')
+    }
   } finally {
     await sbMarkSent(sentIds).catch(() => {})
     isChecking = false
@@ -122,6 +137,9 @@ export async function pollNaoflixOutbox(client) {
 
 export function startNaoflixWatcher(client) {
   stopNaoflixWatcher()
+  logger.info(
+    `[naoflix] watcher aktif · poll ${POLL_MS / 1000}s · env ${SB_URL && SB_KEY ? 'lengkap' : 'BELUM DIISI'}`
+  )
   setTimeout(() => {
     void pollNaoflixOutbox(client)
   }, FIRST_DELAY_MS)
