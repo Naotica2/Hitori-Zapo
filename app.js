@@ -30,6 +30,7 @@ import { normalizeNumber, getStaffEntry } from './core/staff.js'
 import { maintenance } from './core/rpg.js'
 import { startReminderScheduler, stopReminderScheduler } from './core/reminders.js'
 import { startGempaWatcher, stopGempaWatcher } from './core/gempaWatcher.js'
+import { startNaoflixWatcher, stopNaoflixWatcher } from './core/naoflixWatcher.js'
 import { recordWrappedEvent } from './core/wrapped.js'
 import { runEval } from './core/evalRunner.js'
 import { runExec } from './core/execRunner.js'
@@ -186,6 +187,7 @@ async function main() {
   setInterval(maintenance, 6 * 60 * 60 * 1000)
   startReminderScheduler(client)
   startGempaWatcher(client)
+  startNaoflixWatcher(client)
 
   setupOwnerMetaHandler(client)
 
@@ -239,6 +241,7 @@ process.on('SIGINT', async () => {
   markShutdown()
   stopReminderScheduler()
   stopGempaWatcher()
+  stopNaoflixWatcher()
   try { clientLogger.level = 'error' } catch {}
   await stopHotReload().catch(() => {})
   await client.disconnect().catch(() => {})
