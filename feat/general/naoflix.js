@@ -74,6 +74,35 @@ function sourceArg(kind, text) {
   return { source: null, invalid: arg }
 }
 
+/** Ringkasan semua rilis baru (anime+komik+film) + sumber yang update. */
+async function updateSemua(ctx) {
+  const chunks = await Promise.all([
+    sbSelect('nf_releases?select=title,episode,kind,source,first_seen_at&kind=eq.anime&order=first_seen_at.desc&limit=5'),
+    sbSelect('nf_releases?select=title,episode,kind,source,first_seen_at&kind=eq.comic&order=first_seen_at.desc&limit=5'),
+    sbSelect('nf_releases?select=title,episode,kind,source,first_seen_at&kind=in.(film,series)&order=first_seen_at.desc&limit=5'),
+  ])
+  const [anime, comic, film] = chunks
+  const sections = []
+  const push = (title, rows, unit) => {
+    if (!rows?.length) return
+    const lines = rows.map((r, i) => {
+      const ep = r.episode ? ` (${r.kind === 'series' || unit === 'Ep' ? 'Ep' : 'Ch'} ${r.episode})` : ''
+      return `${i + 1}. *${r.title}*${ep}\n   _${r.source} · ${relTime(r.first_seen_at)}_`
+    })
+    const srcs = [...new Set(rows.map((r) => r.source))]
+    sections.push(`${title}\n${lines.join('\n')}\n_Update dari: ${srcs.join(', ')}_`)
+  }
+  push('🎬 *ANIME*', anime, 'Ep')
+  push('📚 *KOMIK*', comic, 'Ch')
+  push('🎞️ *FILM/SERIES*', film, 'Ep')
+  if (!sections.length) {
+    return ctx.reply('Belum ada data rilis. Worker belum jalan atau cache kosong.')
+  }
+  await ctx.reply(
+    `🆕 *UPDATE NAOFLIX* 🆕\n\n${sections.join('\n\n')}\n\n> _data naoflix-worker · ${relTime(new Date().toISOString())}_`
+  )
+}
+
 async function kirimTerbaru(ctx, kind) {
   const { source, invalid } = sourceArg(kind, ctx.text)
   if (invalid) {
@@ -146,9 +175,11 @@ export default {
     'filmbar',
     'filmupdate',
     'naoflixstatus',
-    'nfstatus'
+    'nfstatus',
+    'naoflixupdate',
+    'nfupdate'
   ],
-  tags: 'general',
+  tags: 'naoflix',
   description: 'Rilis terbaru NaoFlix: .animebaru .komikbaru .filmbaru [sumber] · .naoflixstatus',
 
   async run(ctx) {
@@ -156,6 +187,7 @@ export default {
       const cmd = String(ctx.command || '').toLowerCase()
       const kind = CMD_KIND[cmd]
       if (kind) return await kirimTerbaru(ctx, kind)
+      if (cmd === 'naoflixupdate' || cmd === 'nfupdate') return await updateSemua(ctx)
       if (cmd === 'naoflixstatus' || cmd === 'nfstatus') {
         if (!ctx.isAdmin) return await ctx.reply('🚫 Khusus staff/owner bot.')
         return await statusSumber(ctx)

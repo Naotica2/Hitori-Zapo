@@ -14,6 +14,7 @@ const pkg = require('../../package.json')
 
 const CATEGORY_ORDER = [
   'general',
+  'naoflix',
   'ai',
   'downloader',
   'sticker',
@@ -29,6 +30,7 @@ const CATEGORY_ORDER = [
 
 const CATEGORY_META = {
   general: { emoji: '📌', label: 'General', info: 'Informasi & utilitas dasar' },
+  naoflix: { emoji: '🎬', label: 'NaoFlix', info: 'Rilis terbaru anime, komik & film NaoFlix' },
   ai: { emoji: '🤖', label: 'AI', info: 'Asisten AI & olah gambar' },
   downloader: { emoji: '📥', label: 'Downloader', info: 'Unduh video, musik & media' },
   sticker: { emoji: '🧸', label: 'Sticker', info: 'Buat & ubah stiker WhatsApp' },
