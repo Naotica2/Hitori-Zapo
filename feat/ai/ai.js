@@ -8,6 +8,7 @@ import config from '../../config.js'
 import { LANGS, parseMarkdown } from '../../lib/highlight.js'
 import { extractTextFromMessage, getQuotedMessage } from '../../lib/media.js'
 import { extractTargetMediaInput, analyzePdf, transcribeAudio, fetchImageUrlAsDataUri } from '../../lib/aiMultimodal.js'
+import { logger } from '../../core/logger.js'
 import { runToolAgent } from '../../lib/aiAgent.js'
 import { cleanAndroidMarkup } from '../../scraper/CHATGPT.js'
 import {
@@ -128,7 +129,24 @@ export function isFollowUpOnCachedDoc(query, cachedDoc, { quotedText = '', hasUr
 }
 
 const isCodeRequest = (q) =>
-  /\b(kode|code|html|css|javascript|js|script|game|snake|tetris|flappy|web|program|bot|plugin)\b/i.test(q)
+  /\b(kode|code|html|css|javascript|script|game|snake|tetris|flappy|web|program|bot|plugin)\b/i.test(q)
+
+// Nama file yang disebut user bisa tanpa titik: "chatgpt js", "file orca", "ai.js"
+const FILE_EXT_RE = '(?:js|mjs|cjs|json|html?|py|md|sh|ya?ml|ts|txt|php|lua|java|kt|dart|rb|c|cpp|h|go|rs|sql|ini|toml|cfg|conf)'
+
+function detectFilePhrase(query) {
+  // Pola paling kuat dulu: path ber-ekstensi -> nama ber-ekstensi -> "<kata> <ekstensi>"
+  const strong =
+    query.match(new RegExp(`([\\w@.-]+(?:\\/[\\w@.-]+)+\\.(${FILE_EXT_RE}))`, 'i')) ||
+    query.match(new RegExp(`([\\w@.-]+\\.(${FILE_EXT_RE}))\\b`, 'i')) ||
+    query.match(new RegExp(`\\b(?:file|berkas|sourc\\w*)\\s+([\\w@./-]+?)\\s+(${FILE_EXT_RE})\\b`, 'i'))
+  if (strong) return strong
+  // "chatgpt js" / "orca js": wajib ada kata perintah di depan supaya tidak salah tangkap kalimat biasa
+  if (/\b(file|berkas|cek|baca|lihat|ambil|kasih|kirim|tunjuk|show|display|source)\b/i.test(query)) {
+    return query.match(new RegExp(`\\b([\\w@-]{3,})\\s+(${FILE_EXT_RE})\\b`, 'i'))
+  }
+  return null
+}
 
 async function loadAiConfig() {
   try {
@@ -202,21 +220,41 @@ function walk(dir, out = [], depth = 0) {
 }
 
 function detectFile(query) {
-  const m =
-    query.match(/([\w@.-]+(?:\/[\w@.-]+)+\.(?:js|mjs|cjs|json|html?|py|md|sh|ya?ml|ts))/i) ||
-    query.match(/([\w@.-]+\.(?:js|mjs|cjs|json|html?|py|md|sh|ya?ml|ts))/i)
+  const m = detectFilePhrase(query)
   if (!m) return null
 
   const cwd = process.cwd()
-  const want = path.normalize(m[1])
-  const wantBase = path.basename(want).toLowerCase()
+  const rawWant = path.normalize(m[1])
+  const wantBase = path.basename(rawWant).toLowerCase()
+  const baseNoExt = wantBase.replace(/\.[a-z0-9]+$/i, '')
+  // "chatgpt js" -> cari basename yang diawali "chatgpt" (chatgpt.js / CHATGPT.js)
+  const looseBase = m[2] ? baseNoExt.replace(/[^a-z0-9]+/g, '') : null
+  const wantExt = m[2] ? String(m[2]).toLowerCase() : ''
 
-  const candidates = [path.resolve(cwd, want)]
+  const loose = []
+  const candidates = [path.resolve(cwd, rawWant)]
   for (const f of walk(cwd)) {
-    const rel = path.relative(cwd, f)
-    if (rel.endsWith(want) || path.basename(f).toLowerCase() === wantBase) {
+    const b = path.basename(f).toLowerCase()
+    const bn = b.replace(/[^a-z0-9]+/g, '')
+    if (
+      path.relative(cwd, f).endsWith(rawWant) ||
+      b === wantBase ||
+      b.startsWith(`${baseNoExt}.`)
+    ) {
       candidates.push(f)
+    } else if (looseBase && bn.startsWith(looseBase)) {
+      loose.push(f)
     }
+  }
+  // Kandidat "longgar" diurutkan: ekstensi cocok dulu (mis. "chatgpt js" -> .js), lalu nama terpendek
+  if (loose.length) {
+    loose.sort((a, b) => {
+      const ea = path.extname(a).slice(1).toLowerCase() === wantExt ? 0 : 1
+      const eb = path.extname(b).slice(1).toLowerCase() === wantExt ? 0 : 1
+      if (ea !== eb) return ea - eb
+      return path.basename(a).length - path.basename(b).length
+    })
+    candidates.push(...loose)
   }
 
   for (const c of candidates) {
@@ -697,7 +735,9 @@ export default {
           if (toolsUsed.length && media?.kind !== 'audio' && media?.kind !== 'textdoc') {
             modeLabel = 'Agent Mode'
           }
-        } catch {
+        } catch (agentErr) {
+          // Jangan telan diam-diam: catat alasannya supaya bisa didiagnosa
+          logger.warn({ err: String(agentErr?.message || agentErr).slice(0, 300) }, 'AI tool agent gagal, fallback ke chat biasa')
           result = null
         }
       }
