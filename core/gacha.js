@@ -97,6 +97,11 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     from_jid TEXT NOT NULL, to_jid TEXT NOT NULL, card_id TEXT NOT NULL, created_at INTEGER
   );
+
+  CREATE TABLE IF NOT EXISTS gacha_flags (
+    jid TEXT NOT NULL, flag TEXT NOT NULL, created_at INTEGER,
+    PRIMARY KEY (jid, flag)
+  );
 `)
 
 const PACKS = packsConfig.packs
@@ -108,6 +113,10 @@ const MARKET_FEE = 0.05
 const MAX_LISTINGS = 5
 const MAX_LISTING_MULT = 5
 const MAX_DUST_PER_CALL = 20
+
+/** Modal awal supaya pemain baru bisa langsung coba buka pack. */
+const STARTER_GOLD = 500
+const STARTER_GOLD_KEY = 'gacha_starter_granted'
 
 /* ---------------- pack & odds ---------------- */
 
@@ -330,7 +339,7 @@ export function claimDaily(jid) {
   }
 
   const streak = row && now - row.last_claim < DAILY_COOLDOWN_MS * 2 ? row.streak + 1 : 1
-  const reward = 100 + Math.min(streak, 7) * 50
+  const reward = 300 + Math.min(streak, 7) * 100
   db.prepare(`
     INSERT INTO gacha_daily (jid, last_claim, streak) VALUES (?, ?, ?)
     ON CONFLICT(jid) DO UPDATE SET last_claim = ?, streak = ?
@@ -338,6 +347,21 @@ export function claimDaily(jid) {
 
   const bal = addReward(jid, { gold: reward })
   return { success: true, reward, streak, gold: bal.gold }
+}
+
+/**
+ * Modal awal sekali per user. Dipanggil otomatis oleh `.gacha`
+ * supaya pemain baru tidak mentok di gold 0.
+ */
+export function claimStarter(jid) {
+  const claimed = db.prepare('SELECT 1 FROM gacha_flags WHERE jid = ? AND flag = ?')
+    .get(jid, STARTER_GOLD_KEY)
+  if (claimed) return { claimed: false }
+
+  db.prepare('INSERT OR IGNORE INTO gacha_flags (jid, flag, created_at) VALUES (?, ?, ?)')
+    .run(jid, STARTER_GOLD_KEY, Date.now())
+  const bal = addReward(jid, { gold: STARTER_GOLD })
+  return { claimed: true, amount: STARTER_GOLD, gold: bal.gold }
 }
 
 /* ---------------- market antar-pemain ---------------- */

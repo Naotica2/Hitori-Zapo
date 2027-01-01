@@ -3,7 +3,7 @@
     {
       "id": "starter",
       "name": "Starter Pack",
-      "price": 350,
+      "price": 250,
       "pulls": 1,
       "odds": "basic",
       "desc": "satu kartu, odds standar"
@@ -11,7 +11,7 @@
     {
       "id": "premium",
       "name": "Premium Pack",
-      "price": 1200,
+      "price": 1000,
       "pulls": 1,
       "odds": "premium",
       "desc": "odds epic & legendary lebih besar"
@@ -19,7 +19,7 @@
     {
       "id": "bundle5",
       "name": "Bundle 5x",
-      "price": 1600,
+      "price": 1200,
       "pulls": 5,
       "odds": "basic",
       "guaranteed": "rare",

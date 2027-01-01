@@ -8,7 +8,7 @@
  * .gacha stats              → statistik pull
  */
 import { getBalance } from '../../core/database.js'
-import { listPacks, openPack, claimDaily, getStats, getDust } from '../../core/gacha.js'
+import { listPacks, openPack, claimDaily, getStats, claimStarter } from '../../core/gacha.js'
 import { downloadCardImage } from '../../scraper/TCGDEX.js'
 import { TIERS } from '../../src/gacha/rarity.js'
 
@@ -135,6 +135,13 @@ export default {
     }
 
     const bal = getBalance(ctx.sender)
-    return ctx.reply(menuText(ctx, listPacks(), bal.gold))
+    const starter = bal.gold === 0 ? claimStarter(ctx.sender) : { claimed: false }
+    const gold = starter.claimed ? starter.gold : bal.gold
+
+    return ctx.reply(
+      (starter.claimed
+        ? `🎁 *Modal awal untukmu: +${fmtGold(starter.amount)}G!*\nSelamat datang, kolektor baru.\n\n`
+        : '') + menuText(ctx, listPacks(), gold)
+    )
   }
 }

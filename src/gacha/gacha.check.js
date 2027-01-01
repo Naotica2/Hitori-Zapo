@@ -18,7 +18,8 @@ const BUYER = 'check-buyer@s.whatsapp.net'
 const POOR = 'check-poor@s.whatsapp.net'
 const ALL_JIDS = [
   SELLER, BUYER, POOR,
-  'check-bidder@s.whatsapp.net', 'check-loser@s.whatsapp.net'
+  'check-bidder@s.whatsapp.net', 'check-loser@s.whatsapp.net',
+  'check-fresh@s.whatsapp.net'
 ]
 const db = new Database('./session/gacha.sqlite')
 const userDb = new Database('./session/users.sqlite')
@@ -80,6 +81,7 @@ function cleanup() {
     db.prepare('DELETE FROM gacha_achievements WHERE jid = ?').run(jid)
     db.prepare('DELETE FROM gacha_trades WHERE from_jid = ? OR to_jid = ?').run(jid, jid)
     db.prepare('DELETE FROM gacha_auctions WHERE seller = ?').run(jid)
+    db.prepare('DELETE FROM gacha_flags WHERE jid = ?').run(jid)
     userDb.prepare('DELETE FROM users WHERE jid = ?').run(jid)
   }
   db.prepare('DELETE FROM gacha_pulls WHERE jid IN (?, ?)').run(SELLER, BUYER)
@@ -170,6 +172,35 @@ check('dust dari kartu duplikat', () => {
 check('daily mengklaim gold lalu kena cooldown', () => {
   assert.equal(gacha.claimDaily(BUYER).success, true)
   assert.equal(gacha.claimDaily(BUYER).error, 'cooldown')
+})
+
+check('modal awal hanya sekali per user', () => {
+  const fresh = 'check-fresh@s.whatsapp.net'
+  const D = new Database('./session/gacha.sqlite')
+  D.prepare('DELETE FROM gacha_flags WHERE jid = ?').run(fresh)
+  D.prepare('DELETE FROM gacha_gifts WHERE from_jid = ?').run(fresh)
+  D.close()
+  userDb.prepare('DELETE FROM users WHERE jid = ?').run(fresh)
+
+  const first = gacha.claimStarter(fresh)
+  assert.equal(first.claimed, true)
+  assert.equal(first.amount, 500)
+  assert.equal(getBalance(fresh).gold, 500)
+
+  const second = gacha.claimStarter(fresh)
+  assert.equal(second.claimed, false, 'modal awal tidak boleh dobel')
+  assert.equal(getBalance(fresh).gold, 500)
+
+  userDb.prepare('DELETE FROM users WHERE jid = ?').run(fresh)
+  const D2 = new Database('./session/gacha.sqlite')
+  D2.prepare('DELETE FROM gacha_flags WHERE jid = ?').run(fresh)
+  D2.close()
+})
+
+check('gold cukup untuk buka pack setelah modal awal', () => {
+  const { listPacks } = gacha
+  const cheapest = listPacks().reduce((a, b) => (a.price < b.price ? a : b))
+  assert.ok(cheapest.price <= 500, `pack termurah ${cheapest.price}G harus <= modal awal 500G`)
 })
 
 /* ---------- lelang ---------- */
