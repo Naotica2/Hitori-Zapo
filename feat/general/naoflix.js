@@ -86,7 +86,9 @@ async function updateSemua(ctx) {
   const push = (title, rows, unit) => {
     if (!rows?.length) return
     const lines = rows.map((r, i) => {
-      const ep = r.episode ? ` (${r.kind === 'series' || unit === 'Ep' ? 'Ep' : 'Ch'} ${r.episode})` : ''
+      // satuan per item: komik = Ch, selain itu (anime/film/series) = Ep
+      const short = r.kind === 'comic' ? 'Ch' : 'Ep'
+      const ep = r.episode ? ` (${short} ${r.episode})` : ''
       return `${i + 1}. *${r.title}*${ep}\n   _${r.source} · ${relTime(r.first_seen_at)}_`
     })
     const srcs = [...new Set(rows.map((r) => r.source))]
