@@ -1,34 +1,32 @@
 /**
  * © Hitori-MD — WhatsApp Bot on Zapo-JS
- * grant.js — Stub function buat grant reward.
- * Sekarang cuma LOG, belum aktif — siap dipanggil pas RPG ada (soon).
+ * grant.js — Grant reward gold/XP/gems untuk game kuis.
  */
+import { addReward } from '../../core/database.js'
 import { logger } from '../../core/logger.js'
 import { REWARD_PRESETS } from './schema.js'
 
 /**
- * Grant reward ke user. Sekarang masih STUB (log doang) ya bray.
- * Pas RPG ada, uncomment addReward() dan beautify response-nya.
- *
- * @param {object} client
- * @param {string} chat
- * @param {string} userJid
- * @param {string} gameType
+ * Grant reward ke user setelah menang game.
+ * Return saldo terbaru, atau null kalau game tak punya preset.
  */
 export async function grantReward(client, chat, userJid, gameType) {
   const reward = REWARD_PRESETS[gameType]
-  if (!reward) return
+  if (!reward) return null
 
+  const bal = addReward(userJid, reward)
   logger.info(
-    `💰 [STUB] Grant reward ${gameType} ke ${userJid}: ` +
-    `+${reward.gold}G, +${reward.xp}XP, +${reward.gems}💎`
+    `💰 reward ${gameType} -> ${userJid}: +${reward.gold}G, +${reward.xp}XP (saldo ${bal.gold}G)`
   )
 
-  // Uncomment pas RPG ready:
-  // const bal = addReward(userJid, reward)
-  // await client.message.send(chat,
-  //   `🎁 @${userJid.split('@')[0]} dapat hadiah:\n` +
-  //   `💰 +${reward.gold} Gold\n⭐ +${reward.xp} XP\n💎 +${reward.gems} Gems\n\n` +
-  //   `Total: ${bal.gold}G / ${bal.xp}XP / ${bal.gems}💎`
-  // )
+  try {
+    await client.message.send(chat, {
+      extendedTextMessage: {
+        text: `🎁 *+${reward.gold}G* • +${reward.xp}XP\n💰 Dompet: ${bal.gold}G`,
+        contextInfo: { mentionedJid: [userJid] }
+      }
+    })
+  } catch { /* notif gagal bukan alasan gagal grant */ }
+
+  return bal
 }
