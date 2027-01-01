@@ -52,14 +52,14 @@ export const NAOFLIX_CONFIG = {
   maxResultsPerSource: 5,
   maxTotalResults: 20,
   domains: {
-    otakudesu: 'https://otakudesu.show',
+    otakudesu: 'https://otakudesu.host',
     nimegami: 'https://nimegami.id',
     animelovers: 'https://api.animeverse.id/api/v1',
     lk21: 'https://gudangvape.com',
     lk21Referer: 'https://tv14.lk21official.cc/',
     lk21PosterBase: 'https://poster.assetsy.de/wp-content/uploads/',
     komiku: 'https://komiku.to',
-    komikcast: 'https://komikcast.info',
+    komikcast: 'https://komikcast.dev',
     mynimeku: 'https://www.mynimeku.com',
     komikindo: 'https://komikindo.to',
     bacakomik: 'https://bacakomik.cx'
@@ -116,6 +116,29 @@ function cleanTitle(value) {
     .replace(/\s+/g, ' ')
     .replace(/^(Komik|Manga|Manhwa|Manhua)\s+/i, '')
     .trim()
+}
+
+/** Decode HTML entity sederhana (judul dari JSON Inertia masih ter-escape). */
+function decodeHtmlEntities(value) {
+  return String(value || '')
+    .replace(/&#0?39;|&apos;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_m, n) => String.fromCharCode(parseInt(n, 16)))
+}
+
+/** Ambil JSON `data-page` (Inertia) dari HTML komikcast.dev. */
+function extractInertiaPage(html) {
+  const m = /data-page="([^"]+)"/.exec(String(html || ''))
+  if (!m) return null
+  try {
+    return JSON.parse(decodeHtmlEntities(m[1]))
+  } catch {
+    return null
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -687,23 +710,18 @@ async function searchKomiku(query) {
     })
 }
 
-/** Komikcast — API /api/search */
+/** Komikcast — situs baru komikcast.dev (Laravel + Inertia, tanpa REST API) */
 async function searchKomikcast(query) {
   const base = NAOFLIX_CONFIG.domains.komikcast
-  const json = await fetchJson(`${base}/api/search?q=${encodeURIComponent(query)}`, {
+  const html = await fetchText(`${base}/manga?search=${encodeURIComponent(query)}`, {
     headers: { Referer: `${base}/` }
   })
-  const list = Array.isArray(json) ? json : Array.isArray(json?.data) ? json.data : []
+  const page = extractInertiaPage(html)
+  const raw = page?.props?.mangas
+  const list = Array.isArray(raw?.data) ? raw.data : Array.isArray(raw) ? raw : []
 
   return list
-    .filter((item) => item?.title && (item.slug || item.url))
-    // Buang entri shared-anime (contoh: slug lama tanpa chapter) — hanya kategori manga
-    .filter((item) => {
-      const cat = String(item.category || '').toLowerCase()
-      if (cat && cat !== 'manga') return false
-      const t = String(item.type || '').toLowerCase()
-      return t !== 'tv' && t !== 'anime'
-    })
+    .filter((item) => item?.title && item?.slug)
     .map((item) => {
       const rawType = String(item.type || 'Manga').toLowerCase()
       const kind = rawType.includes('manhwa')
@@ -711,16 +729,17 @@ async function searchKomikcast(query) {
         : rawType.includes('manhua')
           ? 'Manhua'
           : 'Manga'
-      const link = item.url
-        ? absoluteUrl(base, item.url)
-        : `${base}/manga/${item.slug}`
       return {
         type: 'comic',
         source: 'komikcast',
-        title: cleanTitle(item.title),
-        link,
-        thumbnail: item.poster || '',
-        meta: { kind, status: item.status || '' }
+        title: cleanTitle(decodeHtmlEntities(item.title)),
+        link: `${base}/manga/${item.slug}`,
+        thumbnail: absoluteUrl(base, item.poster || ''),
+        meta: {
+          kind,
+          status: item.status || '',
+          chapter: item.last_chapter?.chapter_number ? String(item.last_chapter.chapter_number) : ''
+        }
       }
     })
 }

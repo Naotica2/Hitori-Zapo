@@ -87,8 +87,12 @@ function helpText(prefix) {
     '🎬 Film: LK21\n' +
     '📖 Komik: Komiku, Komikcast, MyNimeku, Komikindo, Bacakomik, Shinigami, Luvyaa, CGBUM\n' +
     '👤 Akun: NaoFlix\n\n' +
-    `*Alias:* ${prefix}ns, ${prefix}nflix, ${prefix}nfl, ${prefix}nf\n\n` +
-    `*Rilis baru:* ${prefix}animebaru · ${prefix}komikbaru · ${prefix}filmbaru [sumber]`
+    `*Alias search:* ${prefix}ns, ${prefix}nflix, ${prefix}nfl, ${prefix}nf\n\n` +
+    '*Feed rilis (dari worker):*\n' +
+    `• *${prefix}animebaru* [sumber] · *${prefix}komikbaru* [sumber] · *${prefix}filmbaru* [sumber]\n` +
+    `• *${prefix}naoflixupdate* (${prefix}nfupdate) — ringkasan anime + komik + film + sumber yang update\n` +
+    `• *${prefix}naoflixstatus* (${prefix}nfstatus) — kesehatan sumber (staff)\n\n` +
+    `*Grup WA:* admin aktifkan digest rilis dengan *${prefix}on autonaoflix*`
   )
 }
 
@@ -197,7 +201,7 @@ function formatResults(result) {
 export default {
   name: 'naoflix',
   aliases: ['ns', 'nflix', 'nfl', 'nf'],
-  tags: 'tools',
+  tags: 'naoflix',
   cooldown: 4000,
   description: 'Cari Anime, Film, Komik & Akun lalu buka di aplikasi NaoFlix',
 
