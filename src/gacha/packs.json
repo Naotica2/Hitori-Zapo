@@ -1,0 +1,45 @@
+{
+  "packs": [
+    {
+      "id": "starter",
+      "name": "Starter Pack",
+      "price": 350,
+      "pulls": 1,
+      "odds": "basic",
+      "desc": "satu kartu, odds standar"
+    },
+    {
+      "id": "premium",
+      "name": "Premium Pack",
+      "price": 1200,
+      "pulls": 1,
+      "odds": "premium",
+      "desc": "odds epic & legendary lebih besar"
+    },
+    {
+      "id": "bundle5",
+      "name": "Bundle 5x",
+      "price": 1600,
+      "pulls": 5,
+      "odds": "basic",
+      "guaranteed": "rare",
+      "desc": "5 kartu, dijamin minimal 1 rare"
+    }
+  ],
+  "odds": {
+    "basic": {
+      "common": 0.60,
+      "uncommon": 0.25,
+      "rare": 0.10,
+      "epic": 0.04,
+      "legendary": 0.01
+    },
+    "premium": {
+      "common": 0.40,
+      "uncommon": 0.30,
+      "rare": 0.18,
+      "epic": 0.09,
+      "legendary": 0.03
+    }
+  }
+}
