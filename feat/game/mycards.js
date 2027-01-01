@@ -35,7 +35,7 @@ function parseIdAmount(list) {
 
 export default {
   name: 'mycards',
-  aliases: ['koleksi', 'mycard', 'cards', 'deck'],
+  aliases: ['koleksi', 'mycard', 'cards'],
   tags: 'pokemon',
   cooldown: 3000,
   description: 'Koleksi kartu gacha: lihat, jual ke NPC, atau jadi dust',
